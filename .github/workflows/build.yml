@@ -14,14 +14,14 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
       - name: Unpack project
         run: |
           test -f nova-project.zip || { echo "nova-project.zip در ریشهٔ ریپو پیدا نشد"; exit 1; }
-          mkdir src
+          rm -rf src && mkdir src
           unzip -q nova-project.zip -d src
           ls -la src
 
@@ -40,6 +40,22 @@ jobs:
           npm install --no-audit --no-fund
           node prepare-web.mjs
 
+      - name: Fetch sherpa-onnx AAR (pinned version + checksum)
+        working-directory: src
+        env:
+          SHERPA_VERSION: '2.0.3'
+          SHERPA_SHA256: '4c766e2e74c9d33d595338c21fe3b305c73ba45d47e96a235675c33142a2ec50'
+        run: |
+          mkdir -p app/libs
+          F="app/libs/sherpa-onnx-${SHERPA_VERSION}.aar"
+          curl -fL --retry 3 -o "$F" "https://github.com/k2-fsa/sherpa-onnx/releases/download/v${SHERPA_VERSION}/sherpa-onnx-${SHERPA_VERSION}.aar"
+          echo "${SHERPA_SHA256}  ${F}" | sha256sum -c -
+          ls -la app/libs
+          rm -rf /tmp/aar && mkdir -p /tmp/aar && unzip -q -o "$F" -d /tmp/aar
+          echo "--- AAR contents ---"; ls /tmp/aar; ls /tmp/aar/jni || true
+          echo "--- API signatures (for debugging) ---"
+          javap -cp /tmp/aar/classes.jar com.k2fsa.sherpa.onnx.OfflineRecognizer com.k2fsa.sherpa.onnx.OfflineRecognizerConfig com.k2fsa.sherpa.onnx.OfflineModelConfig com.k2fsa.sherpa.onnx.OfflineNemoEncDecCtcModelConfig com.k2fsa.sherpa.onnx.OfflineStream || true
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
@@ -48,11 +64,10 @@ jobs:
         working-directory: src
         run: gradle assembleDebug --stacktrace
 
-      - name: Rename APK and print signing SHA-1
+      - name: Rename APK
         run: |
           cp src/app/build/outputs/apk/debug/app-debug.apk nova-ai-debug.apk
           ls -la nova-ai-debug.apk
-          keytool -list -v -keystore src/nova-debug.keystore -storepass android | grep -E "SHA1|SHA-1" || true
 
       - uses: actions/upload-artifact@v4
         with:
